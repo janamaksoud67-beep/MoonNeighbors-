@@ -68,7 +68,7 @@ label{display:block;font-size:.88rem;color:var(--muted);margin-bottom:5px}
 .menu{display:flex;gap:2px;list-style:none}
 .menu a{display:block;padding:8px 9px;font-size:.86rem;font-weight:600;color:#ddd;white-space:nowrap}
 .menu a:hover{color:var(--gold2)}
-.lang{display:flex;border:1px solid var(--line);border-radius:999px;padding:2px;flex:none}
+.lang{direction:ltr;display:flex;border:1px solid var(--line);border-radius:999px;padding:2px;flex:none}
 .lang button{min-width:34px;height:32px;border-radius:999px;font-size:.75rem;font-weight:700}
 .lang button[aria-pressed=true]{background:var(--gold);color:#111}
 .burger{display:none}
@@ -102,6 +102,23 @@ html[dir=rtl] .ticker-track{animation-direction:reverse}
 .tag{display:inline-block;background:var(--gold);color:#111;font-size:.72rem;font-weight:800;padding:2px 11px;border-radius:4px}
 .meta{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--muted);font-size:.78rem}
 .meta i{color:var(--gold);margin-inline-end:5px}
+
+/* Custom hero: image, fit, position and overlay are set in the dashboard */
+.hero.custom{background:var(--bg)}
+.hero.custom>img{object-fit:var(--fit);object-position:var(--pos-m)}
+.hero.custom::after{background:linear-gradient(to top,var(--bg) 0,rgba(11,11,13,var(--ov)) 30%)}
+.hero.custom h1,.hero.custom p,.hero.custom h3{text-shadow:0 2px 14px rgba(0,0,0,.75)}
+.hero.fallback>img{object-fit:contain;object-position:center 28%;padding:30px 30px 38%}
+@media(min-width:760px){.hero.custom>img{object-position:var(--pos-d)}.hero.fallback>img{object-position:center;padding:40px}}
+.hero.mini{min-height:0;aspect-ratio:16/9;border-radius:12px;overflow:hidden;width:100%}
+.hero.mini>img{object-position:var(--pos-d);padding:0}
+.hero.mini .wrap{padding:10px 0;width:calc(100% - 20px)}
+.hero.mini h3{font-size:.95rem;line-height:1.5}.hero.mini p{font-size:.72rem;margin:0}
+.hero.mini.phone{aspect-ratio:9/13;max-width:230px;margin-inline:auto}
+.hero.mini.phone>img{object-position:var(--pos-m)}
+.hero.mini.fallback>img{object-fit:contain;padding:12px 12px 35%}
+.hero-edit{position:absolute;top:12px;inset-inline-end:12px;background:rgba(11,11,13,.85);z-index:2}
+input[type=range]{padding:0;accent-color:var(--gold)}
 
 /* Sections and cards */
 section.block{padding:62px 0}
@@ -763,6 +780,7 @@ async function renderVideos() {
 
 let heroItem, tickerItems = [];
 async function loadHero() {
+  if (settings.heroMode !== 'article') { heroItem = null; return renderHero(); }
   try {
     let d = null;
     if (settings.featuredArticleId) d = await getItem('article', settings.featuredArticleId);
@@ -774,12 +792,16 @@ async function loadHero() {
 function renderHero() {
   const d = heroItem, hero = $('#hero');
   if (d === undefined) return;
-  if (!d) return hero.replaceChildren(picture({ id: 'mn' }, '', true), h('div', { class: 'wrap' },
-    h('h1', {}, 'جيران القمر | Moon Neighbors'), h('p', {}, t('footerDesc'))));
-  hero.replaceChildren(picture(d, pick(d, 'title'), true), h('div', { class: 'wrap' },
-    h('span', { class: 'tag' }, catName(d.category)),
-    h('h1', {}, pick(d, 'title')), h('p', {}, pick(d, 'description')),
-    h('div', { class: 'actions' }, h('a', { class: 'btn gold', href: itemPath('article', d.id), 'data-route': true }, t('readMore')), metaLine(d)), adminBar('article', d)));
+  const quick = isAdmin ? h('button', { class: 'btn sm hero-edit', onclick: editHero }, icon('fa-pen'), t('editHero')) : null;
+  if (settings.heroMode === 'article' && d) {
+    hero.className = 'hero';
+    return hero.replaceChildren(...[picture(d, pick(d, 'title'), true), h('div', { class: 'wrap' },
+      h('span', { class: 'tag' }, catName(d.category)),
+      h('h1', {}, pick(d, 'title')), h('p', {}, pick(d, 'description')),
+      h('div', { class: 'actions' }, h('a', { class: 'btn gold', href: itemPath('article', d.id), 'data-route': true }, t('readMore')), metaLine(d)), adminBar('article', d)), quick].filter(Boolean));
+  }
+  fillHero(hero, settings);
+  if (quick) hero.append(quick);
 }
 async function loadTicker() {
   try { tickerItems = (await listPublished('article', { section: 'news', size: 8 })).items; } catch { tickerItems = []; }
@@ -1133,11 +1155,14 @@ async function viewSettings() {
       const v = Object.fromEntries(new FormData(form));
       if (['instagramUrl', 'youtubeUrl', 'facebookUrl', 'threadsUrl', 'logoUrl'].some(k => v[k] && !safeUrl(v[k]))) return toast(t('badUrl'), true);
       v.tickerEnabled = !!v.tickerEnabled;
+      if (v.heroImage && !safeImg(v.heroImage)) return toast(t('badUrl'), true);
+      v.heroOverlay = Number(v.heroOverlay);
       try {
         await F.setDoc(F.doc(db, 'siteSettings', 'main'), v, { merge: true });
-        Object.assign(settings, v); renderChrome(); contentChanged(); toast(t('saved'));
+        Object.assign(settings, v); renderChrome(); heroItem = null; loadHero(); contentChanged(); toast(t('saved'));
       } catch (err) { failed(err); }
     } },
+    heroEditor(),
     field(t('heroPick'), options('featuredArticleId', [['', t('auto')], ...arts.map(a => [a.id, pick(a, 'title')])], settings.featuredArticleId), true),
     field(t('whatsapp'), textInput('whatsapp', settings.whatsapp, { max: 20, dir: 'ltr', type: 'tel' })),
     field('Instagram', url('instagramUrl')), field('YouTube', url('youtubeUrl')), field('Facebook', url('facebookUrl')), field('Threads', url('threadsUrl')),
@@ -1146,6 +1171,7 @@ async function viewSettings() {
     h('label', { class: 'actions' }, h('input', { type: 'checkbox', name: 'tickerEnabled', checked: settings.tickerEnabled !== false }), t('tickerOn')),
     h('div', { class: 'full' }, field(t('logoUrl'), logo), storage ? uploader('settings', 'image', u => logo.value = u) : null),
     h('div', { class: 'full' }, h('button', { class: 'btn gold', type: 'submit' }, t('save'))));
+  if (focusHero) { focusHero = false; setTimeout(() => $('#heroEditor')?.scrollIntoView(), 50); }
   return form;
 }
 
@@ -1308,7 +1334,7 @@ function uploader(folder, kind, done, multiple) {
    otherwise the free MyMemory service (lower quality, daily limit).
    ===================================================================== */
 const AI_MODEL = 'gemini-3.8-flash';
-const TR_BASES = ['title', 'name', 'position', 'location', 'description', 'content'];
+const TR_BASES = ['title', 'name', 'position', 'location', 'description', 'content', 'heroTitle', 'heroText'];
 const SUFFIX = { ar: 'Ar', en: 'En', fr: 'Fr' };
 function detectLang(text) {
   if ((text.match(/[\u0600-\u06FF]/g) || []).length > text.length * .3) return 'ar';
@@ -1595,6 +1621,93 @@ async function viewAnalytics() {
       toDate(e.at)?.toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }) || '', t(e.device), String(e.lang).toUpperCase()]))
   ];
 }
+
+/* =====================================================================
+   7b. HERO (background, texts and layout come from siteSettings/main)
+   ===================================================================== */
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const POSITIONS = ['center', 'top', 'bottom', 'left', 'right'];
+const heroDefault = (base, s) => base === 'heroTitle' ? 'جيران القمر | Moon Neighbors'
+  : I18N.footerDesc[['Ar', 'En', 'Fr'].indexOf(s)];
+const heroText = (cfg, base) => pick(cfg, base) || heroDefault(base, SUFFIX[lang]);
+
+/* Draws a hero into box; used by the home page and by the dashboard preview */
+function fillHero(box, cfg, preview) {
+  const url = safeImg(cfg.heroImage), id = fsId(url);
+  const img = h('img', { alt: '', fetchpriority: 'high' });
+  if (!url) img.src = $('[data-logo]').src;            // fallback: brand logo
+  else if (!id) img.src = url;
+  else { img.src = BLANK; fsData(id).then(data => { if (data) img.src = data; }); }
+  const pos = v => POSITIONS.includes(v) ? v : 'center';
+  const overlay = Math.min(90, Math.max(0, Number(cfg.heroOverlay ?? 55)));
+  box.className = 'hero custom' + (url ? '' : ' fallback') + (preview ? ' ' + preview : '');
+  box.style.setProperty('--fit', cfg.heroFit === 'contain' ? 'contain' : 'cover');
+  box.style.setProperty('--pos-m', pos(cfg.heroPosMobile));
+  box.style.setProperty('--pos-d', pos(cfg.heroPosDesktop));
+  box.style.setProperty('--ov', overlay / 100);
+  box.replaceChildren(img, h('div', { class: 'wrap' },
+    h(preview ? 'h3' : 'h1', { dir: 'auto' }, heroText(cfg, 'heroTitle')), h('p', { dir: 'auto' }, heroText(cfg, 'heroText')),
+    preview ? null : h('a', { class: 'btn gold', href: '/', 'data-section': 'news' }, t('latestNews'))));
+}
+
+let focusHero = false;
+function editHero() { focusHero = true; adminTab = 'settings'; navigate('/admin'); }
+
+function heroEditor() {
+  const inputs = {}, edited = {};
+  const image = textInput('heroImage', settings.heroImage, { max: 1000, dir: 'ltr' });
+  const select = (name, list, value) => options(name, list.map(v => [v, t(v)]), value);
+  const fit = select('heroFit', ['cover', 'contain'], settings.heroFit || 'cover');
+  const posM = select('heroPosMobile', POSITIONS, settings.heroPosMobile || 'center');
+  const posD = select('heroPosDesktop', POSITIONS, settings.heroPosDesktop || 'center');
+  const overlay = h('input', { type: 'range', name: 'heroOverlay', min: 0, max: 90, step: 5, value: String(settings.heroOverlay ?? 55) });
+  const mobile = h('div'), desktop = h('div');
+  const current = () => ({ heroImage: image.value.trim(), heroFit: fit.value, heroPosMobile: posM.value, heroPosDesktop: posD.value,
+    heroOverlay: overlay.value, ...Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value.trim()])) });
+  const draw = () => { fillHero(mobile, current(), 'mini phone'); fillHero(desktop, current(), 'mini'); };
+  const texts = [['heroTitle', 'heroTitleLabel', false, 150], ['heroText', 'heroTextLabel', true, 300]].flatMap(([base, label, area, max]) =>
+    ['Ar', 'En', 'Fr'].map(s => {
+      const el = inputs[base + s] = textInput(base + s, settings[base + s] || heroDefault(base, s), { area, max, dir: s === 'Ar' ? 'rtl' : 'auto' });
+      el.addEventListener('input', () => { delete el.dataset.auto; edited[base] = s; draw(); });
+      return field(`${t(label)} (${s.toUpperCase()})`, el);
+    }));
+  const translateBtn = h('button', { type: 'button', class: 'btn', onclick: async () => {
+    // Retranslate from the box that was edited last
+    for (const [base, from] of Object.entries(edited))
+      for (const s of ['Ar', 'En', 'Fr']) if (s !== from) inputs[base + s].dataset.auto = '1';
+    translateBtn.disabled = true;
+    if (await translateForm(translateBtn.form)) toast(t('translated'));
+    translateBtn.disabled = false; draw();
+  } }, icon('fa-language'), t('autoTranslate'));
+  [image, fit, posM, posD, overlay].forEach(el => el.addEventListener('input', draw));
+  const box = h('fieldset', { class: 'full', id: 'heroEditor' }, h('legend', {}, t('heroSection')),
+    field(t('heroModeLabel'), options('heroMode', [['custom', t('heroCustom')], ['article', t('heroArticle')]], settings.heroMode || 'custom')),
+    uploader('settings', 'image', url => { image.value = url; draw(); }, true),
+    field(t('orLink'), image),
+    h('button', { type: 'button', class: 'btn sm danger', onclick: () => { image.value = ''; draw(); } }, t('removeImage')),
+    field(t('fitLabel'), fit), field(t('posMobile'), posM), field(t('posDesktop'), posD), field(t('overlayLabel'), overlay),
+    h('div', { class: 'actions' }, translateBtn), h('div', { class: 'form-grid' }, texts),
+    h('span', { class: 'meta' }, t('mobile')), mobile, h('span', { class: 'meta' }, t('desktop')), desktop);
+  draw();
+  return box;
+}
+
+Object.assign(I18N, {
+  editHero:['تعديل سريع للهيرو','Quick edit hero','Modifier la bannière'],
+  heroSection:['قسم الهيرو (واجهة الصفحة)','Hero section','Bannière d’accueil'],
+  heroModeLabel:['ماذا يعرض الهيرو؟','Hero shows','La bannière affiche'],
+  heroCustom:['صورتي ونصوصي','My image and texts','Mon image et mes textes'],
+  heroArticle:['المقال المميّز','Featured article','Article à la une'],
+  heroTitleLabel:['العنوان الرئيسي','Main title','Titre principal'],
+  heroTextLabel:['الوصف الفرعي','Subtitle','Sous-titre'],
+  removeImage:['إزالة الصورة','Remove image','Retirer l’image'],
+  fitLabel:['طريقة عرض الصورة','Image fit','Ajustement'],
+  cover:['ملء المساحة (cover)','Fill (cover)','Remplir (cover)'], contain:['الصورة كاملة (contain)','Whole image (contain)','Image entière (contain)'],
+  posMobile:['موقع الصورة على الموبايل','Position on mobile','Position sur mobile'],
+  posDesktop:['موقع الصورة على الكمبيوتر','Position on computer','Position sur ordinateur'],
+  center:['الوسط','Center','Centre'], top:['أعلى','Top','Haut'], bottom:['أسفل','Bottom','Bas'], left:['يسار','Left','Gauche'], right:['يمين','Right','Droite'],
+  overlayLabel:['قوة التظليل الداكن','Dark overlay strength','Intensité du voile sombre']
+});
 
 Object.assign(I18N, {
   dropHere:['اسحب الملف هنا أو اختره','Drop a file here or choose one','Déposez un fichier ou choisissez-le'],
